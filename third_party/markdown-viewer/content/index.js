@@ -12,6 +12,7 @@ var state = {
   html: '',
   markdown: '',
   toc: '',
+  outgoing: [],
   tocVisible: true,
   reload: {
     interval: null,
@@ -82,6 +83,7 @@ document.addEventListener('surfingkeys:markdownViewerToggleToc', () => {
   state.tocVisible = !state.tocVisible
   document.body.classList.toggle('markdown-viewer-toc-hidden', !state.tocVisible)
   document.body.classList.toggle('_toc-left', state.tocVisible && !state.raw)
+  markdownNavigation.updateChapter()
 })
 
 // 只记录主动跳转；普通滚动由阅读位置恢复逻辑处理。
@@ -115,7 +117,11 @@ var jumpHistory = (() => {
   })
   document.addEventListener('surfingkeys:markdownJumpNavigate', (event) => {
     var next = index + (event.detail.forward ? 1 : -1)
-    if (next < 0 || next >= positions.length) return
+    if (next < 0 || next >= positions.length) {
+      // 文档链接通过浏览器导航，页内历史走完后继续跨文档。
+      history.go(event.detail.forward ? 1 : -1)
+      return
+    }
     positions[index] = current()
     index = next
     pending = null
@@ -138,7 +144,17 @@ var jumpHistory = (() => {
 })()
 
 window.addEventListener('keydown', (event) => {
-  if (event.key !== 'F9' || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return
+  if (event.defaultPrevented || event.altKey || event.metaKey ||
+      document.documentElement.dataset.markdownViewerDiagramMode === 'open') return
+  if (event.ctrlKey && !event.shiftKey && (event.code === 'KeyO' || event.code === 'KeyI')) {
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    document.dispatchEvent(new CustomEvent('surfingkeys:markdownJumpNavigate', {
+      detail: {forward: event.code === 'KeyI'}
+    }))
+    return
+  }
+  if (event.key !== 'F9' || event.ctrlKey) return
   if (!state.content.toc || !$('#_toc')) return
   event.preventDefault()
   event.stopImmediatePropagation()
@@ -202,10 +218,12 @@ var render = (md) => {
     }
     if (state.content.toc) {
       state.toc = toc.render(state.html)
+      state.outgoing = markdownNavigation.outgoing(state.html)
     }
     state.html = anchors(state.html)
     if (state.content.mermaid) state.html = mmd.prepare(state.html)
     m.redraw()
+    markdownNavigation.updateChapter()
   })
 }
 
@@ -217,6 +235,7 @@ function mount () {
   m.mount($('body'), {
     oninit: () => {
       render(md)
+      if (state.content.toc) markdownNavigation.scan()
     },
     view: () => {
       var dom = []
@@ -265,7 +284,8 @@ function mount () {
         }
 
         if (state.content.toc) {
-          dom.push(m('#_toc.tex2jax-ignore', m.trust(state.toc)))
+          dom.push(m('nav#_toc.tex2jax-ignore', {'aria-label': 'Markdown 导航'},
+            markdownNavigation.view(state.outgoing, state.toc)))
           $('body').classList.toggle('_toc-left', !state.raw && state.tocVisible)
           $('body').classList.toggle('markdown-viewer-toc-hidden', !state.tocVisible)
         }

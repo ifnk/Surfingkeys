@@ -255,9 +255,10 @@ function start(browser) {
             });
             const markdownMode = new Mode('MarkdownReader');
             markdownMode.addEventListener('keydown', (event) => {
-                if (event.ctrlKey && !event.altKey && !event.metaKey
+                if (event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey
                     && document.documentElement.dataset.markdownViewerDiagramMode !== 'open'
                     && (event.code === 'KeyO' || event.code === 'KeyI')) {
+                    event.preventDefault();
                     event.sk_stopPropagation = true;
                     document.dispatchEvent(new CustomEvent('surfingkeys:markdownJumpNavigate', {
                         detail: {forward: event.code === 'KeyI'}

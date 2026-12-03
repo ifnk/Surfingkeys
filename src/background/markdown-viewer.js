@@ -28,6 +28,7 @@ const VIEWER_SCRIPTS = [
     'content/mermaid.js',
     'content/mathjax.js',
     'vendor/mathjax/tex-mml-chtml.js',
+    'content/navigation.js',
     'content/index.js',
     'content/scroll.js',
     'content/autoreload.js',
@@ -84,6 +85,7 @@ const startMarkdownViewer = () => {
     );
     const compilerState = {'markdown-it': globalThis.md.compilers['markdown-it'].defaults};
     const compiler = globalThis.md.compilers['markdown-it']({storage: {state: compilerState}});
+    const linkParser = globalThis.mdit.mdit(compilerState['markdown-it']);
 
     chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
         if (changeInfo.status !== 'complete' || !isMarkdownUrl(tab.url)) return;
@@ -98,6 +100,46 @@ const startMarkdownViewer = () => {
             const math = globalThis.md.mathjax()();
             source = math.tokenize(source);
             sendResponse({message: 'html', html: math.detokenize(compiler.compile(source))});
+        } else if (request.message === 'markdownNavigationRead') {
+            if (!isMarkdownUrl(sender.url) || !sender.url.startsWith('file:')) return false;
+            const directory = new URL('.', sender.url).href;
+            let target;
+            try {
+                target = new URL(request.url, directory);
+            } catch (_) {
+                return false;
+            }
+            if (target.href !== directory &&
+                (!isMarkdownUrl(target.href) || new URL('.', target).href !== directory)) return false;
+            fetch(target.href, {cache: 'no-store'})
+                .then((response) => {
+                    if (!response.ok) throw new Error(String(response.status));
+                    return response.text();
+                })
+                .then((body) => {
+                    if (target.href === directory) {
+                        sendResponse({listing: body});
+                        return;
+                    }
+                    const links = linkParser.parse(body, {}).flatMap(({children}) => {
+                        const result = [];
+                        let link = null;
+                        for (const token of children || []) {
+                            if (token.type === 'link_open') {
+                                link = {href: token.attrGet('href'), label: ''};
+                            } else if (token.type === 'link_close' && link) {
+                                result.push(link);
+                                link = null;
+                            } else if (link) {
+                                link.label += token.content;
+                            }
+                        }
+                        return result;
+                    });
+                    sendResponse({links});
+                })
+                .catch(() => sendResponse({}));
+            return true;
         } else if (request.message === 'autoreload') {
             fetch(request.location + '?preventCache=' + Date.now())
                 .then((response) => response.text())

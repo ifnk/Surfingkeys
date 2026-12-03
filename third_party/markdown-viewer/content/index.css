@@ -20,6 +20,12 @@ details summary {
   visibility: hidden;
 }
 
+/* Mermaid 在 body 中测量临时 SVG，成品挂回正文后才显示。 */
+body > div[id^="dsk-mermaid-"] {
+  opacity: 0 !important;
+  pointer-events: none;
+}
+
 /*---------------------------------------------------------------------------*/
 /*print*/
 
@@ -156,19 +162,30 @@ body.markdown-viewer-toc-hidden #_toc { display: none !important; }
   padding-left: 20px !important;
   margin: 0 !important;
 }
-#_toc > ._ul {
+#_toc .markdown-nav-chapters > ._ul {
   padding: 0 0 0 10px !important;
 }
-#_toc > ._ul:first-child {
-  padding-top: 15px !important;
-}
-#_toc > ._ul:last-child {
-  padding-bottom: 15px !important;
-}
-#_toc ._ul a {
+#_toc ._ul a,
+#_toc .markdown-nav-link {
   border: 0 !important;
   padding: 5px 10px !important;
   display: block !important;
+  overflow-wrap: anywhere;
+}
+#_toc .markdown-nav-section {
+  padding: 12px 10px;
+}
+#_toc .markdown-nav-section + .markdown-nav-section {
+  border-top: 1px solid var(--toc-delimiter);
+}
+#_toc .markdown-nav-label {
+  padding: 0 10px 5px;
+  font-weight: 600;
+}
+#_toc a[aria-current="location"] {
+  border-radius: 4px;
+  background: rgba(127, 127, 127, .16);
+  font-weight: 600;
 }
 ._color-light #_toc {
   border-right: 1px solid #e1e4e8;

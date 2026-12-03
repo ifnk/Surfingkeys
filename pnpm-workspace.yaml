@@ -1,0 +1,4 @@
+allowBuilds:
+  '@parcel/watcher': true
+  canvas: true
+  puppeteer: true
