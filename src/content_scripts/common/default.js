@@ -396,7 +396,7 @@ export default function(api, clipboard, insert, normal, hints, visual, front, br
         }
     };
 
-    mapkey('<Space>t', '#8Translate English text to Chinese with Chrome', function() {
+    mapkey(';T', '#8Translate English text to Chinese with Chrome', function() {
         hints.create(runtime.conf.textAnchorPat, function (element) {
             const text = element[1] === 0 ? element[0].data.trim() : element[2].trim();
             if (text) {
