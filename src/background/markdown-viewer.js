@@ -109,18 +109,13 @@ const startMarkdownViewer = () => {
             } catch (_) {
                 return false;
             }
-            if (target.href !== directory &&
-                (!isMarkdownUrl(target.href) || new URL('.', target).href !== directory)) return false;
+            if (!isMarkdownUrl(target.href) || new URL('.', target).href !== directory) return false;
             fetch(target.href, {cache: 'no-store'})
                 .then((response) => {
                     if (!response.ok) throw new Error(String(response.status));
                     return response.text();
                 })
                 .then((body) => {
-                    if (target.href === directory) {
-                        sendResponse({listing: body});
-                        return;
-                    }
                     const links = linkParser.parse(body, {}).flatMap(({children}) => {
                         const result = [];
                         let link = null;
@@ -141,7 +136,20 @@ const startMarkdownViewer = () => {
                 .catch(() => sendResponse({}));
             return true;
         } else if (request.message === 'autoreload') {
-            fetch(request.location + '?preventCache=' + Date.now())
+            if (!isMarkdownUrl(sender.url) || !sender.url.startsWith('file:')) return false;
+            const directory = new URL('.', sender.url).href;
+            let target;
+            try {
+                target = new URL(request.location);
+            } catch (_) {
+                return false;
+            }
+            // 本地刷新只读当前文档或其所在目录树的列表，不按正文链接读取任意路径。
+            const isDirectory = target.href.startsWith(directory) && target.href.endsWith('/')
+                && !target.search && !target.hash && !/%(?:2f|5c|00)/i.test(target.pathname);
+            if (!isDirectory && target.href !== sender.url.split('#')[0]) return false;
+            target.searchParams.set('preventCache', Date.now());
+            fetch(target.href)
                 .then((response) => response.text())
                 .then((body) => sendResponse({body}))
                 .catch((error) => sendResponse({err: String(error)}));

@@ -112,25 +112,83 @@ var scroll = (() => {
     var heading = headings.filter((item) => item.getBoundingClientRect().top <= 1).pop()
     return {top, id: heading ? heading.id : '', offset: heading ? -heading.getBoundingClientRect().top : 0}
   }
-  var syncHash = (position) => {
+  var moveTo = (position) => {
+    var container = document.scrollingElement
+    var heading = position.id && document.getElementById(position.id)
+    container.scrollTop = heading
+      ? container.scrollTop + heading.getBoundingClientRect().top + position.offset
+      : position.top
+  }
+  var hashTarget = (hash) => {
+    try {
+      return hash && document.getElementById(decodeURIComponent(hash.slice(1)))
+    }
+    catch (_) {
+      return null
+    }
+  }
+  // 滚动只更新当前记录。章节和搜索另外压入一条，与跨文件导航共享浏览器历史。
+  var savePosition = (position, push = false) => {
     var hash = position.id ? '#' + encodeURIComponent(position.id) : ''
-    if (location.hash !== hash) history.replaceState(history.state, '', location.pathname + location.search + hash)
+    var entry = {...history.state, markdownPosition: position}
+    var url = location.pathname + location.search + hash
+    if (push) history.pushState(entry, '', url)
+    else history.replaceState(entry, '', url)
+  }
+  var recordJump = (from) => {
+    var to = readPosition()
+    if (Math.abs(from.top - to.top) < 2) return
+    savePosition(from)
+    savePosition(to, true)
+  }
+  var trackHistory = () => {
+    history.scrollRestoration = 'manual'
+    var searchStart = null
+    document.addEventListener('surfingkeys:markdownJumpStart', () => { searchStart = readPosition() })
+    document.addEventListener('surfingkeys:markdownJumpEnd', () => {
+      if (searchStart) recordJump(searchStart)
+      searchStart = null
+    })
+    document.addEventListener('surfingkeys:markdownJumpNavigate', (event) => {
+      savePosition(readPosition())
+      history.go(event.detail.forward ? 1 : -1)
+    })
+    window.addEventListener('popstate', () => {
+      searchStart = null
+      if (history.state?.markdownPosition) moveTo(history.state.markdownPosition)
+    })
+    document.addEventListener('click', (event) => {
+      if (event.defaultPrevented || event.button || event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return
+      var link = event.target.closest('#_html a[href], #_toc a[href]')
+      if (!link || link.target || link.hasAttribute('download')) return
+      var from = readPosition()
+      if (!link.getAttribute('href').startsWith('#')) {
+        savePosition(from)
+        return
+      }
+      var target = hashTarget(link.hash)
+      if (!target) return
+      // 阻止默认锚点导航重复增加一条历史记录。
+      event.preventDefault()
+      document.scrollingElement.scrollTop += target.getBoundingClientRect().top
+      recordJump(from)
+    }, true)
   }
   var listening = false
   var restore = (update) => {
     if ($('#_toc') && state.raw) $('#_toc').style.visibility = 'hidden'
     onload(() => {
       var container = document.scrollingElement
+      var target = hashTarget(location.hash)
 
       if (update && pending) {
-        var heading = document.getElementById(pending.id)
-        container.scrollTop = heading
-          ? container.scrollTop + heading.getBoundingClientRect().top + pending.offset
-          : pending.top
+        moveTo(pending)
         pending = null
       }
-      else if (!update && location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)))) {
-        var target = document.getElementById(decodeURIComponent(location.hash.slice(1)))
+      else if (!update && history.state?.markdownPosition) {
+        moveTo(history.state.markdownPosition)
+      }
+      else if (!update && target) {
         container.scrollTop += target.getBoundingClientRect().top
       }
       else {
@@ -143,6 +201,7 @@ var scroll = (() => {
 
       if (!listening) {
         listening = true
+        trackHistory()
         listen(container, () => {
           if (restoring) return
           var position = readPosition()
@@ -153,7 +212,7 @@ var scroll = (() => {
           catch (err) {
             chrome.storage.local.set({[key]: position.top})
           }
-          syncHash(position)
+          savePosition(position)
         })
         if (state.content.toc) {
           setTimeout(() => set($('#_toc'), 'md-toc-'), 10)
@@ -163,7 +222,7 @@ var scroll = (() => {
       if ($('#_html')) $('#_html').style.visibility = 'visible'
       if ($('#_toc') && !state.raw) $('#_toc').style.visibility = 'visible'
       restoring = false
-      if (update) syncHash(readPosition())
+      if (update) savePosition(readPosition())
     })
   }
   restore.capture = () => {

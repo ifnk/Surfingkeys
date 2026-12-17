@@ -14,40 +14,105 @@ var markdownNavigation = (() => {
   var documentKey = (url) => url.origin + url.host + decodeURIComponent(url.pathname)
   var fileName = (url) => decodeURIComponent(url.pathname.split('/').pop()).replace(markdownPath, '')
   var isParentLink = (label) => /^(?:返回|回到|上一级|父级)(?!顶部|本页)|^back\b/i.test(label.trim())
-  var read = (url) => new Promise((resolve) => {
-    chrome.runtime.sendMessage({message: 'markdownNavigationRead', url}, (result) => {
+  var read = (request) => new Promise((resolve) => {
+    chrome.runtime.sendMessage(request, (result) => {
       resolve(chrome.runtime.lastError ? {} : result || {})
     })
   })
-  var directoryFiles = (listing, directory) => {
+  var directoryEntries = (listing, directory) => {
     var template = document.createElement('template')
     template.innerHTML = listing
     var paths = Array.from(template.content.querySelectorAll('a[href]'), (a) => a.getAttribute('href'))
     // Chromium 目录页也可能通过 addRow 脚本生成文件列表，仅读取其中的字符串。
-    for (var match of listing.matchAll(/<script>\s*addRow\("(?:[^"\\]|\\.)*",\s*("(?:[^"\\]|\\.)*"),\s*0\s*,/g)) {
+    for (var match of listing.matchAll(/<script>\s*addRow\(\s*"(?:[^"\\]|\\.)*",\s*("(?:[^"\\]|\\.)*"),\s*([01])\s*,/g)) {
       try {
-        paths.push(JSON.parse(match[1]))
+        var path = JSON.parse(match[1])
+        paths.push(match[2] === '1' && !path.endsWith('/') ? path + '/' : path)
       }
       catch (_) {}
     }
-    return Array.from(new Set(paths.map((path) => fileUrl(path, directory))
-      .filter((url) => url && url.href !== location.href && new URL('.', url).href === directory)
-      .map((url) => url.href)))
+    var entries = new Map()
+    for (var href of paths) {
+      try {
+        var url = new URL(href, directory)
+        if (!url.href.startsWith(directory) || url.search || url.hash) continue
+        var folder = url.pathname.endsWith('/')
+        var name = decodeURIComponent(url.href.slice(directory.length).replace(/\/$/, ''))
+        if (!name || /[\\/]/.test(name) || (!folder && !markdownPath.test(name))) continue
+        entries.set(url.href, {href: url.href, name, folder})
+      }
+      catch (_) {}
+    }
+    var order = new Intl.Collator('zh-CN', {numeric: true})
+    return Array.from(entries.values()).sort((a, b) => b.folder - a.folder || order.compare(a.name, b.name))
   }
   var current = new URL(location.href)
+  var root = new URL('.', current).href
+  var savedFolders = history.state?.markdownFolders
+  var expanded = new Set(Array.isArray(savedFolders) ? savedFolders : [root])
+  var folders = new Map()
+  var loadFolder = async (directory) => {
+    var request = {entries: folders.get(directory)?.entries}
+    folders.set(directory, request)
+    // 目录和当前文件共用带时间戳的本地读取，避免 Chromium 返回旧目录。
+    var {body: listing} = await read({message: 'autoreload', location: directory})
+    if (folders.get(directory) !== request) return
+    request.entries = listing ? directoryEntries(listing, directory) : null
+    m.redraw()
+    // 只沿实际目录条目恢复已展开的分支，不直接请求历史记录里的路径。
+    if (expanded.has(directory)) {
+      for (var entry of request.entries || []) {
+        if (entry.folder && expanded.has(entry.href)) loadFolder(entry.href)
+      }
+    }
+    return {entries: request.entries, listing}
+  }
+  var toggle = (directory) => {
+    if (!expanded.delete(directory)) {
+      expanded.add(directory)
+      if (directory === root) scan()
+      else loadFolder(directory)
+    }
+    history.replaceState({...history.state, markdownFolders: Array.from(expanded)}, '')
+  }
+  var folderButton = (href, name) => m('button.markdown-nav-folder', {
+    type: 'button', 'aria-expanded': String(expanded.has(href)), title: name, onclick: () => toggle(href)
+  }, name)
+  var revealCurrentFile = ({dom}) => {
+    var pane = dom.closest('.markdown-nav-files')
+    var top = dom.getBoundingClientRect().top - pane.getBoundingClientRect().top
+    if (top + dom.offsetHeight > pane.clientHeight) pane.scrollTop += top - pane.clientHeight / 2
+  }
+  var tree = (directory) => {
+    if (!expanded.has(directory)) return null
+    var entries = folders.get(directory)?.entries
+    if (!entries?.length) return m('.markdown-nav-status', entries === undefined ? '读取中…'
+      : entries === null ? '目录读取失败' : '没有 Markdown 文档')
+    return m('.markdown-nav-tree', entries.map(({href, name, folder}) => {
+      if (folder) return m('div', {key: href}, [folderButton(href, name), tree(href)])
+      var active = documentKey(new URL(href)) === documentKey(current)
+      return m(active ? 'span.markdown-nav-file' : 'a.markdown-nav-file', {
+        key: href, href: active ? undefined : href, title: name, 'aria-current': active ? 'page' : undefined,
+        oncreate: active ? revealCurrentFile : undefined
+      }, name)
+    }))
+  }
   var incoming = []
+  var scannedListing = null
   var scan = async () => {
     if (current.protocol !== 'file:') return
-    var directory = new URL('.', current).href
-    var {listing} = await read(directory)
-    if (!listing) return
-    var files = directoryFiles(listing, directory)
-      .filter((href) => documentKey(new URL(href)) !== documentKey(current))
+    var result = await loadFolder(root)
+    // Chromium 列表含文件大小和修改时间，未变化时免去重新解析每篇文档。
+    if (!result || scannedListing === result.listing) return
+    var {entries, listing} = result
+    scannedListing = listing
+    var files = (entries || []).filter(({folder, href}) =>
+      !folder && documentKey(new URL(href)) !== documentKey(current)).map(({href}) => href)
     var matches = []
     // 分批读取，避免大目录同时发起大量文件请求。
     for (var i = 0; i < files.length; i += 8) {
       var batch = await Promise.all(files.slice(i, i + 8).map(async (href) => {
-        var {links} = await read(href)
+        var {links} = await read({message: 'markdownNavigationRead', url: href})
         var references = (links || []).filter((link) => {
           var target = fileUrl(link.href, href)
           return target && documentKey(target) === documentKey(current)
@@ -58,6 +123,7 @@ var markdownNavigation = (() => {
           isChild: references.some((link) => isParentLink(link.label))
         } : null
       }))
+      if (listing !== scannedListing) return
       matches.push(...batch.filter(Boolean))
     }
     incoming = matches
@@ -124,6 +190,10 @@ var markdownNavigation = (() => {
     view: (links, chapters) => {
       var {parents, children} = levels(links)
       return [
+        current.protocol === 'file:' ? m('section.markdown-nav-section.markdown-nav-files', [
+          folderButton(root, decodeURIComponent(root.split('/').at(-2)) || '/'),
+          tree(root)
+        ]) : null,
         linksSection('上一级', parents),
         linksSection('下一级', children),
         chapters ? section('本文章节', m('.markdown-nav-chapters', m.trust(chapters))) : null

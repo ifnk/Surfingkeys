@@ -182,7 +182,57 @@ body.markdown-viewer-toc-hidden #_toc { display: none !important; }
   padding: 0 10px 5px;
   font-weight: 600;
 }
-#_toc a[aria-current="location"] {
+#_toc .markdown-nav-files {
+  max-height: 40vh;
+  overflow: auto;
+  font-size: 14px;
+}
+#_toc .markdown-nav-tree {
+  margin-left: 14px;
+  padding-left: 4px;
+  border-left: 1px solid var(--toc-delimiter);
+}
+#_toc .markdown-nav-folder,
+#_toc .markdown-nav-file,
+#_toc .markdown-nav-status {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 5px 8px;
+  text-align: left;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+#_toc .markdown-nav-folder {
+  cursor: pointer;
+  font-weight: 600;
+}
+#_toc .markdown-nav-folder::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(-45deg);
+  margin-right: 10px;
+}
+#_toc .markdown-nav-folder[aria-expanded="true"]::before {
+  transform: translateY(-4px) rotate(45deg);
+}
+#_toc .markdown-nav-folder:hover,
+#_toc a.markdown-nav-file:hover {
+  background: rgba(127, 127, 127, .09);
+}
+#_toc [aria-current="page"],
+#_toc .markdown-nav-chapters a[aria-current="location"] {
   border-radius: 4px;
   background: rgba(127, 127, 127, .16);
   font-weight: 600;
